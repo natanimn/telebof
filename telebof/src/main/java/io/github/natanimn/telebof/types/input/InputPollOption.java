@@ -53,4 +53,8 @@ public class InputPollOption implements Serializable {
         this.media = media;
         return this;
     }
+    public InputPollOptionMedia getMedia() {
+        return media;
+    }
+
 }

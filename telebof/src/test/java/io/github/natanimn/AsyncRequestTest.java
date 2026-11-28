@@ -2,29 +2,22 @@ package io.github.natanimn;
 
 import io.github.natanimn.telebof.BotClient;
 import io.github.natanimn.telebof.enums.ParseMode;
-import io.github.natanimn.telebof.log.BotLog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
-import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import io.github.natanimn.telebof.LocalBotApi;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.concurrent.CountDownLatch;
-import java.util.logging.Level;
 
-public class AsyncRequestTest {
+public class AsyncRequestTest extends LocalBotApi.Fixture {
     private BotClient client;
-    private final long CHAT_ID = 5213764043L;
+    private final long CHAT_ID = 42L;
 
     @BeforeEach
     public void setUp(){
-        Optional<String> token = Optional.ofNullable(System.getenv("BOT_TOKEN"));
-
-        if (token.isEmpty()){
-            System.err.println("Environment variable of BOT_TOKEN is not found");
-            System.exit(1);
-        }
-        BotLog.setLogLevel(Level.FINE);
-        this.client = new BotClient(token.get());
+        this.client = localBot();
     }
 
     @Test
@@ -38,6 +31,6 @@ public class AsyncRequestTest {
         client.context.sendMessage(CHAT_ID, "<b>Hello this is async request</b>")
                 .parseMode(ParseMode.HTML)
                 .await(message -> latch.countDown());
-        latch.await();
+        assertTrue(latch.await(5, TimeUnit.SECONDS));
     }
 }

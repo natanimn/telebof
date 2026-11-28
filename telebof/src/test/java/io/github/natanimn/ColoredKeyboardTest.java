@@ -1,5 +1,7 @@
 package io.github.natanimn;
 
+import io.github.natanimn.telebof.LocalBotApi;
+
 import io.github.natanimn.telebof.BotClient;
 import io.github.natanimn.telebof.BotContext;
 import io.github.natanimn.telebof.annotations.MessageHandler;
@@ -10,12 +12,12 @@ import io.github.natanimn.telebof.types.updates.Message;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 
-class ColoredKeyboardTest {
+class ColoredKeyboardTest extends LocalBotApi.Fixture {
     private BotClient bot;
 
     @BeforeEach
     void setUp(){
-        this.bot = new BotClient(System.getenv("TOKEN"));
+        this.bot = localBot();
         bot.addHandler(this);
     }
 

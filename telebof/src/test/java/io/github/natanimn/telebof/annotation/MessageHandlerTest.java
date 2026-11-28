@@ -1,5 +1,7 @@
 package io.github.natanimn.telebof.annotation;
 
+import io.github.natanimn.telebof.LocalBotApi;
+
 import io.github.natanimn.telebof.BotClient;
 import io.github.natanimn.telebof.BotContext;
 import io.github.natanimn.telebof.annotations.MessageHandler;
@@ -11,7 +13,7 @@ import io.github.natanimn.telebof.types.updates.Update;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-public class MessageHandlerTest {
+public class MessageHandlerTest extends LocalBotApi.Fixture {
 
     static class NotBot implements CustomFilter {
         @Override
@@ -23,7 +25,7 @@ public class MessageHandlerTest {
     BotClient client;
 
     void setClient(){
-        this.client = new BotClient(System.getenv("TOKEN"));
+        this.client = localBot();
         client.addHandler(new MessageHandlerTest());
     }
     @BeforeEach
@@ -34,7 +36,7 @@ public class MessageHandlerTest {
     @Test
     public void start() throws InterruptedException {
         client.startPolling();
-        Thread.currentThread().join();
+
     }
 
     @MessageHandler(commands = {"start", "help", "info"})

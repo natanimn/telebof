@@ -3,14 +3,14 @@ package io.github.natanimn.telebof;
 import com.google.gson.Gson;
 
 import io.github.natanimn.telebof.types.chat_and_user.User;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 public class DeJSONTest {
     Gson gson;
 
-    @Before
+    @BeforeEach
     public void setUp(){
         gson = new Gson();
     }
@@ -41,17 +41,16 @@ public class DeJSONTest {
     }
 
     @Test
-    public void testMessage(){
+    void decodesAndRoundTripsRichTextWireVariants() {
+        var type = io.github.natanimn.telebof.types.rich.RichText.class;
         String json = """
-                {
-                
-                
-                
-                
-                
-                
-                
-                }
+                ["plain", {"type":"bold","text":["strong",{"type":"italic","text":"nested"}]}]
                 """;
+        var rich = gson.fromJson(json, type);
+        assertEquals("plain", rich.getElements().getFirst().getPlainText());
+        var bold = rich.getElements().get(1);
+        assertEquals(io.github.natanimn.telebof.enums.RichTextType.BOLD, bold.getType());
+        assertEquals("nested", bold.getText().getElements().get(1).getText().getPlainText());
+        assertEquals(com.google.gson.JsonParser.parseString(json), gson.toJsonTree(rich));
     }
 }

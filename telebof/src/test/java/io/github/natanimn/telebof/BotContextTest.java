@@ -14,27 +14,26 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class BotContextTest {
+class BotContextTest extends LocalBotApi.Fixture {
 
-    String TOKEN;
+
     BotClient bot;
     String BOT_USERNAME;
     Long BOT_ID, CHAT_ID;
 
     @BeforeEach
     void setUp() {
-        this.TOKEN = System.getenv("TOKEN");
-        this.bot = new BotClient(TOKEN);
-        this.CHAT_ID = 5213764043L;
-        this.BOT_USERNAME = "TelebofTestBot";
-        this.BOT_ID = 6145534151L;
+        this.bot = localBot();
+        this.CHAT_ID = 42L;
+        this.BOT_USERNAME = "stub_bot";
+        this.BOT_ID = 1L;
     }
 
     @Test
     void getMe() {
-//        User me = bot.context.getMe().exec();
-//        assertEquals(me.id, BOT_ID);
-//        assertEquals(me.username, BOT_USERNAME);
+        var me = bot.context.getMe().exec();
+        assertEquals(BOT_ID, me.getId());
+        assertEquals(BOT_USERNAME, me.getUsername());
     }
 
     @Test

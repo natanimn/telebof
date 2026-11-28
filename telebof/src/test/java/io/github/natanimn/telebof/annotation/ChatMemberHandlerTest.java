@@ -1,5 +1,7 @@
 package io.github.natanimn.telebof.annotation;
 
+import io.github.natanimn.telebof.LocalBotApi;
+
 import io.github.natanimn.telebof.BotClient;
 import io.github.natanimn.telebof.BotContext;
 import io.github.natanimn.telebof.annotations.ChatMemberHandler;
@@ -10,14 +12,14 @@ import io.github.natanimn.telebof.types.updates.ChatMemberUpdated;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-public class ChatMemberHandlerTest {
+public class ChatMemberHandlerTest extends LocalBotApi.Fixture {
     BotClient client;
 
     @BeforeEach
     void setUp() {
-        this.client = new BotClient.Builder(System.getenv("TOKEN"))
+        this.client = localBot(localBotBuilder()
                 .allowedUpdates(Updates.ALL)
-                .build();
+                );
         client.addHandler(this);
     }
 

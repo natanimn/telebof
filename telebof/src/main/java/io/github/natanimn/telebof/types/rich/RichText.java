@@ -1,6 +1,18 @@
 package io.github.natanimn.telebof.types.rich;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonSyntaxException;
+import com.google.gson.TypeAdapter;
+import com.google.gson.TypeAdapterFactory;
+import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
+import com.google.gson.reflect.TypeToken;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonWriter;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import io.github.natanimn.telebof.enums.RichTextType;
 import io.github.natanimn.telebof.types.JsonFormatter;
 import io.github.natanimn.telebof.types.chat_and_user.User;
@@ -12,6 +24,7 @@ import lombok.Getter;
  * @since 2.1
  */
 @Getter
+@JsonAdapter(RichText.AdapterFactory.class)
 public class RichText implements JsonFormatter {
     /**
      * Type of the rich text
@@ -123,5 +136,58 @@ public class RichText implements JsonFormatter {
      */
     @SerializedName("reference_name")
     private String referenceName;
+
+    /** Plain text, when the wire value is a string. */
+    private transient String plainText;
+
+    /** Nested values, when the wire value is an array. */
+    private transient List<RichText> elements;
+
+    static final class AdapterFactory implements TypeAdapterFactory {
+        @Override
+        public <T> TypeAdapter<T> create(Gson gson, TypeToken<T> type) {
+            if (type.getRawType() != RichText.class) return null;
+            TypeAdapter<RichText> object = gson.getDelegateAdapter(this, TypeToken.get(RichText.class));
+            TypeAdapter<RichText> adapter = new TypeAdapter<>() {
+                @Override
+                public RichText read(JsonReader reader) throws IOException {
+                    return switch (reader.peek()) {
+                        case STRING -> {
+                            var value = new RichText();
+                            value.plainText = reader.nextString();
+                            yield value;
+                        }
+                        case BEGIN_ARRAY -> {
+                            var values = new ArrayList<RichText>();
+                            reader.beginArray();
+                            while (reader.hasNext()) values.add(read(reader));
+                            reader.endArray();
+                            var value = new RichText();
+                            value.elements = List.copyOf(values);
+                            yield value;
+                        }
+                        case BEGIN_OBJECT -> object.read(reader);
+                        default -> throw new JsonSyntaxException("Invalid rich text");
+                    };
+                }
+
+                @Override
+                public void write(JsonWriter writer, RichText text) throws IOException {
+                    if (text.plainText != null) {
+                        writer.value(text.plainText);
+                    } else if (text.elements != null) {
+                        writer.beginArray();
+                        for (RichText element : text.elements) write(writer, element);
+                        writer.endArray();
+                    } else {
+                        object.write(writer, text);
+                    }
+                }
+            };
+            @SuppressWarnings("unchecked")
+            TypeAdapter<T> result = (TypeAdapter<T>) adapter;
+            return result;
+        }
+    }
 
 }

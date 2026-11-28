@@ -23,8 +23,8 @@ public class RestrictChatMember extends AbstractBaseRequest<RestrictChatMember, 
      */
     public RestrictChatMember(Object chatId, long userId, ChatPermissions permissions, Api api){
         super(chatId, api, "restrictChatMember", Boolean.class);
-        parameters.put("user_id", userId);
-        parameters.put("permissions", permissions);
+        add("user_id", userId);
+        add("permissions", permissions);
     }
 
     /**
@@ -34,8 +34,7 @@ public class RestrictChatMember extends AbstractBaseRequest<RestrictChatMember, 
      * @return {@link RestrictChatMember}
      */
     public RestrictChatMember untilDate(long untilDate){
-        parameters.put("until_date", untilDate);
-        return this;
+        return add("until_date", untilDate);
     }
 
     /**

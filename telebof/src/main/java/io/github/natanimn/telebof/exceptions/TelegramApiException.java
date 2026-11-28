@@ -45,20 +45,14 @@ public class TelegramApiException extends RuntimeException {
 
     public static <T> TelegramApiException throwIt(ApiResponse<T> response){
 
-        var error_type    = response.getDescription().split(":")[0];
-        var error_message = response.getDescription().replaceAll("\\d+", "%d")
-                .replaceAll(error_type, "")
-                .replaceFirst(":", "")
-                .trim();
-
-        return switch (error_type) {
-            case "Bad Request" -> new BadRequest(error_message);
-            case "Forbidden" -> new Forbidden(error_message);
-            case "Too Many Requests" -> new FloodError(response.getDescription(), response.getParameters());
+        String description = response.getDescription();
+        return switch (response.getErrorCode()) {
+            case 400 -> new BadRequest(description);
+            case 403 -> new Forbidden(description);
+            case 429 -> new FloodError(description, response.getParameters());
             default -> new TelegramApiException(response);
         };
     }
-
     public boolean isOk() {
         return ok;
     }
