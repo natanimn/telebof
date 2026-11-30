@@ -1,5 +1,7 @@
 package io.github.natanimn.telebof.annotation;
 
+import io.github.natanimn.telebof.LocalBotApi;
+
 import io.github.natanimn.telebof.BotClient;
 import io.github.natanimn.telebof.BotContext;
 import io.github.natanimn.telebof.annotations.ChannelPostHandler;
@@ -8,12 +10,12 @@ import io.github.natanimn.telebof.types.updates.Message;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-public class ChannelPostHandlerTest {
+public class ChannelPostHandlerTest extends LocalBotApi.Fixture {
     BotClient client;
 
     @BeforeEach
     void setUp(){
-        this.client = new BotClient(System.getenv("TOKEN"));
+        this.client = localBot();
         System.out.println(client.context.getMe().exec().getId());
         client.addHandler(this);
 

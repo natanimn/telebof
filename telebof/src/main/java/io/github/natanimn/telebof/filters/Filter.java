@@ -743,7 +743,7 @@ public class Filter{
 
         else if (update.getCallbackQuery() != null){
             // In accessible message
-            if (update.getCallbackQuery().getMessage().getDate() == 0) return false;
+            if (update.getCallbackQuery().getMessage() == null || update.getCallbackQuery().getMessage().getDate() == 0) return false;
 
             message = update.getCallbackQuery().getMessage();
             user = update.getCallbackQuery().getFrom();
@@ -751,6 +751,7 @@ public class Filter{
 
         else return false;
 
+        if (message.getChat() == null || user == null || user.getId() == null) return false;
         String chatStateName = storage.getName(message.getChat().getId(), user.getId());
         String userStateName = storage.getName(user.getId());
 
@@ -836,16 +837,8 @@ public class Filter{
      * @return {@link Boolean}
      */
     public boolean fromIds(Long... ids){
-        List<Long> usersId = List.of(ids);
-        if (update.getMessage() !=null) return usersId.contains(update.getMessage().getFrom().getId());
-        else if (update.getChannelPost() != null) return usersId.contains(update.getChannelPost().getFrom().getId());
-        else if (update.getBusinessMessage() != null) return usersId.contains(update.getBusinessMessage().getFrom().getId());
-        else if (update.getEditedChannelPost() != null) return usersId.contains(update.getEditedChannelPost().getFrom().getId());
-        else if (update.getCallbackQuery() != null) return usersId.contains(update.getCallbackQuery().getFrom().getId());
-        else if (update.getInlineQuery() != null) return usersId.contains(update.getInlineQuery().getFrom().getId());
-        else if (update.getEditedMessage() != null) return usersId.contains(update.getEditedMessage().getFrom().getId());
-        else if (update.getEditedBusinessMessage() != null) return usersId.contains(update.getEditedBusinessMessage().getFrom().getId());
-        else return false;
+        User sender = sender();
+        return sender != null && sender.getId() != null && List.of(ids).contains(sender.getId());
     }
 
     /**
@@ -871,15 +864,8 @@ public class Filter{
      * @return {@link Boolean}
      */
     public boolean usernames(String... usernames){
-        List<String> $usernames = List.of(usernames);
-        if (update.getMessage() !=null) return $usernames.contains(update.getMessage().getFrom().getUsername());
-        else if (update.getChannelPost() !=null) return $usernames.contains(update.getChannelPost().getFrom().getUsername());
-        else if (update.getBusinessMessage()  !=null) return $usernames.contains(update.getBusinessMessage().getFrom().getUsername());
-        else if (update.getEditedChannelPost() !=null) return $usernames.contains(update.getEditedChannelPost().getFrom().getUsername());
-        else if (update.getCallbackQuery() !=null) return $usernames.contains(update.getCallbackQuery().getMessage().getFrom().getUsername());
-        else if (update.getEditedMessage() !=null) return $usernames.contains(update.getEditedMessage().getFrom().getUsername());
-        else if (update.getEditedBusinessMessage() !=null) return $usernames.contains(update.getEditedBusinessMessage().getFrom().getUsername());
-        else return false;
+        User sender = sender();
+        return sender != null && sender.getUsername() != null && List.of(usernames).contains(sender.getUsername());
     }
 
     /**
@@ -1195,18 +1181,22 @@ public class Filter{
         else return null;
     }
 
-    private Boolean isBot(){
-        if (update.getMessage() != null) return update.getMessage().getFrom().getIsBot();
-        else if (update.getEditedMessage() != null) return update.getEditedMessage().getFrom().getIsBot();
-        else if (update.getEditedBusinessMessage() != null) return update.getEditedBusinessMessage().getFrom().getIsBot();
-        else if (update.getEditedChannelPost() != null) return update.getEditedChannelPost().getFrom().getIsBot();
-        else if (update.getChannelPost() != null) return update.getChannelPost().getFrom().getIsBot();
-        else if (update.getBusinessMessage()  != null) return update.getBusinessMessage().getFrom().getIsBot();
-        else if (update.getCallbackQuery() != null) return update.getCallbackQuery().getFrom().getIsBot();
-        else if (update.getInlineQuery() != null) return update.getInlineQuery().getFrom().getIsBot();
-        else return null;
+    private Boolean isBot() {
+        User sender = sender();
+        return sender != null && Boolean.TRUE.equals(sender.getIsBot());
     }
 
+    private User sender() {
+        if (update.getMessage() != null) return update.getMessage().getFrom();
+        if (update.getEditedMessage() != null) return update.getEditedMessage().getFrom();
+        if (update.getEditedBusinessMessage() != null) return update.getEditedBusinessMessage().getFrom();
+        if (update.getEditedChannelPost() != null) return update.getEditedChannelPost().getFrom();
+        if (update.getChannelPost() != null) return update.getChannelPost().getFrom();
+        if (update.getBusinessMessage() != null) return update.getBusinessMessage().getFrom();
+        if (update.getCallbackQuery() != null) return update.getCallbackQuery().getFrom();
+        if (update.getInlineQuery() != null) return update.getInlineQuery().getFrom();
+        return null;
+    }
     private ChatBoostAdded getBoostAdded(){
         if (update.getMessage() != null) return update.getMessage().getBoostAdded();
         else if (update.getEditedMessage() != null) return update.getEditedMessage().getBoostAdded();

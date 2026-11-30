@@ -56,7 +56,10 @@ import io.github.natanimn.telebof.annotations.meta.RemovedChatBoostHandlerMeta;
 import io.github.natanimn.telebof.annotations.meta.ShippingHandlerMeta;
 import io.github.natanimn.telebof.annotations.meta.StoppedMessageGenerationHandlerMeta;
 import io.github.natanimn.telebof.enums.Updates;
-import io.github.natanimn.telebof.exceptions.ConnectionError;
+import io.github.natanimn.telebof.exceptions.HttpError;
+import io.github.natanimn.telebof.exceptions.IndeterminateRequestException;
+import io.github.natanimn.telebof.exceptions.InvalidResponseException;
+import io.github.natanimn.telebof.requests.AbstractBaseRequest;
 import io.github.natanimn.telebof.exceptions.FloodError;
 import io.github.natanimn.telebof.exceptions.TelegramApiException;
 import io.github.natanimn.telebof.exceptions.TelegramError;
@@ -102,7 +105,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -110,18 +119,21 @@ import java.util.function.Function;
  * @author Natanim
  * @since 0.1
  */
-final public class BotClient {
+final public class BotClient implements AutoCloseable {
     record UpdateInfo(TelegramUpdate update, Updates uname){}
     private Integer offset;
-    private final AtomicBoolean stopPolling = new AtomicBoolean(false);
+    private Thread pollingThread;
+    private volatile CompletableFuture<Void> pollingCompletion = CompletableFuture.completedFuture(null);
+    private volatile boolean closed;
+    private long lastUpdateAt;
+    private final Semaphore handlerSlots;
     private boolean skipOldUpdates;
     private final ExecutorService executor;
-    private User bot;
+    private volatile User bot;
     private final StateMemoryStorage storage;
     private final Dispatcher dispatcher;
     public final BotContext context;
-    private Boolean isConnected;
-    private final ExecutorService pollingExecutor;
+    private final Api api;
     private final GetUpdates getUpdates;
     private final ConcurrentMap<Function<Update, TelegramUpdate>, Updates> updateMap = new ConcurrentHashMap<>();
 
@@ -130,7 +142,7 @@ final public class BotClient {
         updateMap.put(Update::getCallbackQuery, Updates.CALLBACK_QUERY);
         updateMap.put(Update::getInlineQuery, Updates.INLINE_QUERY);
         updateMap.put(Update::getChannelPost, Updates.CHANNEL_POST);
-        updateMap.put(Update::getChatMember, Updates.MY_CHAT_MEMBER);
+        updateMap.put(Update::getMyChatMember, Updates.MY_CHAT_MEMBER);
         updateMap.put(Update::getEditedMessage, Updates.EDITED_MESSAGE);
         updateMap.put(Update::getEditedChannelPost, Updates.EDITED_CHANNEL_POST);
         updateMap.put(Update::getPoll, Updates.POLL);
@@ -185,17 +197,21 @@ final public class BotClient {
         this.skipOldUpdates = skipOldUpdates;
         this.offset = offset;
         this.storage = new StateMemoryStorage();
-        this.executor  = useVirtualThread? Executors.newVirtualThreadPerTaskExecutor(): Executors.newFixedThreadPool(numThreads);
+        if (useVirtualThread) {
+            executor = Executors.newVirtualThreadPerTaskExecutor();
+        } else {
+            var pool = new ThreadPoolExecutor(numThreads, numThreads, 30, TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>());
+            pool.allowCoreThreadTimeOut(true);
+            executor = pool;
+        }
+        handlerSlots = new Semaphore(useVirtualThread ? 256 : numThreads + 256);
         this.dispatcher = new Dispatcher<>();
-        Api api = new Api(botToken, useTestServer, proxy, localBotApiUrl);
-
+        api = new Api(botToken, useTestServer, proxy, localBotApiUrl);
         getUpdates = new GetUpdates(api)
                 .allowedUpdates(allowedUpdates)
                 .limit(limit)
                 .timeout(timeout);
-
-        this.pollingExecutor = Executors.newSingleThreadExecutor();
-
 
         this.context = new BotContext(api, storage);
         BotLog.debug("BotClient initialized");
@@ -1009,38 +1025,53 @@ final public class BotClient {
                 for (var entry : exec.entrySet()) {
                     FilterExecutor filterExecutor = entry.getKey();
                     UpdateHandler<T> handler = entry.getValue();
-                    if (filterExecutor.execute(filter)) {
-                        Runnable function = () -> {
-                            try {
-                                handler.invoke(context, (T) update);
-                            } catch (Throwable e) {
-                                throw new RuntimeException(e);
-                            } finally {
-                                BotLog.debug("Task executed");
-                            }
-                        };
-
-                        executor.execute(function);
+                    boolean matches;
+                    try {
+                        matches = filterExecutor.execute(filter);
+                    } catch (RuntimeException e) {
+                        BotLog.error("Filter failed for {0}: {1}", updateName, e.getClass().getSimpleName());
+                        continue;
+                    }
+                    if (!matches) continue;
+                    Runnable task = () -> {
+                        try {
+                            handler.invoke(context, (T) update);
+                        } catch (Throwable e) {
+                            BotLog.error("Handler failed for {0}: {1}", updateName, e.getClass().getSimpleName());
+                        }
+                    };
+                    if (!handlerSlots.tryAcquire()) {
+                        if (!closed) task.run();
                         return;
                     }
+                    try {
+                        executor.execute(() -> {
+                            try {
+                                task.run();
+                            } finally {
+                                handlerSlots.release();
+                            }
+                        });
+                    } catch (RuntimeException e) {
+                        handlerSlots.release();
+                        throw e;
+                    }
+                    return;
                 }
             }
         }
     }
 
-    /**
-     * Stop the bot
-     */
-    synchronized public void stop(){
-        stopPolling.set(true);
+    /** Stops polling and cancels the active polling call. */
+    public synchronized void stop() {
+        if (pollingThread != null) pollingThread.interrupt();
     }
 
-    public User me(){
-        if (!isConnected)
-            throw new TelegramError("The bot hasn't started yet");
-        return bot;
+    public User me() {
+        User current = bot;
+        if (current == null) throw new TelegramError("The bot hasn't started yet");
+        return current;
     }
-
     private UpdateInfo getInfoFromUpdate(Update update) {
         for (var entry : updateMap.entrySet()) {
             TelegramUpdate val = entry.getKey().apply(update);
@@ -1055,93 +1086,141 @@ final public class BotClient {
      * Process updates retrieved from long polling or webhook
      * @param updates array of {@link Update}
      */
-    public void processUpdates(List<Update> updates){
-        BotLog.debug("Processing updates");
-        for (Update update: updates) {
-            UpdateInfo info = getInfoFromUpdate(update);;
-            var filter      = new Filter(update, storage);
-            if (info != null)
-                executeUpdate(info.uname(), filter, info.update());
-
-        }
-    }
-
-    /**
-     * Retrieve updates
-     * @throws InterruptedException exception
-     */
-    private void retrieveUpdates() throws InterruptedException {
-
-        if (skipOldUpdates) {
-            getUpdates.offset(-1).exec();
-            skipOldUpdates = false;
-        }
-
-        List<Update> updates = getUpdates.offset(this.offset).exec();
-
-        int count = updates.size();
-        BotLog.debug("Received {0} updates", count);
-        if (!updates.isEmpty()){
-           setOffset(updates.get(count - 1).getUpdateId() + 1);
-           processUpdates(updates);
-        }
-    }
-
-    private void shutDown(){
-        executor.shutdownNow();
-        pollingExecutor.shutdownNow();
-        System.exit(1);
-    }
-
-    private void runOnNewThread(){
-        while (!stopPolling.get()){
-            try{
-                retrieveUpdates();
-            } catch (TelegramError | InterruptedException err) {
-                stop();
-                shutDown();
-                BotLog.debug("Polling stopped");
-            } catch (FloodError error){
-                int delay = error.getParameters().getRetryAfter();
-                BotLog.error(error.getDescription());
-                sleep(delay);
-            } catch (TelegramApiException apiException){
-                BotLog.error(apiException.getDescription());
-            } catch (ConnectionError connectionError){
-                BotLog.error(connectionError.getMessage());
-                System.err.println("Connection error. Trying after 5 seconds");
-                this.sleep(5);
-            } catch (RuntimeException exception ) {
-                BotLog.error(exception.getMessage());
-                exception.printStackTrace();
+    public void processUpdates(List<Update> updates) {
+        for (Update update : updates) {
+            if (Thread.currentThread().isInterrupted() || closed) return;
+            if (update == null) continue;
+            try {
+                UpdateInfo info = getInfoFromUpdate(update);
+                if (info != null) executeUpdate(info.uname(), new Filter(update, storage), info.update());
+            } catch (RuntimeException e) {
+                BotLog.error("Dispatch failed for update {0}: {1}", update.getUpdateId(), e.getClass().getSimpleName());
             }
         }
-        shutDown();
     }
 
-    /**
-     * Use this method to run the bot using long polling
-     */
-    public void startPolling(){
-        this.bot         = this.context.getMe().exec();
-        BotLog.debug("@{0} started running via longPolling", bot.getUsername());
-        pollingExecutor.submit(() -> {
-            this.isConnected = true;
-            runOnNewThread();
-
-        });
-
-    }
-
-    private synchronized void setOffset(int offset){
-        this.offset = offset;
-    }
-
-    private void sleep(int seconds){
-        try{
-            Thread.sleep(1000L * seconds);
-        } catch (Exception exception){
-            throw new RuntimeException(exception);
+    private static <R> R awaitPollingRequest(AbstractBaseRequest<?, R> request) throws InterruptedException {
+        var future = request.submit();
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) throw failure;
+            throw new RuntimeException(e.getCause());
         }
+    }
+
+    private void retrieveUpdates() throws InterruptedException {
+        if (skipOldUpdates) {
+            List<Update> tail = awaitPollingRequest(new GetUpdates(api).offset(-1).limit(1).timeout(0));
+            int lastId = tail.stream().mapToInt(Update::getUpdateId).max().orElse(0);
+            offset = lastId == 0 ? null : lastId + 1;
+            skipOldUpdates = false;
+        }
+        // A new ID sequence can begin after a week without updates.
+        if (lastUpdateAt != 0 && System.nanoTime() - lastUpdateAt >= TimeUnit.DAYS.toNanos(6))
+            offset = null;
+        List<Update> updates = awaitPollingRequest(getUpdates.offset(offset));
+        updates.sort(Comparator.comparingInt(Update::getUpdateId));
+        boolean advanced = false;
+        for (Update update : updates) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            if (offset != null && update.getUpdateId() < offset) continue;
+            processUpdates(List.of(update));
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            offset = update.getUpdateId() + 1;
+            lastUpdateAt = System.nanoTime();
+            advanced = true;
+        }
+        if (!advanced) Thread.sleep(100);
+    }
+
+    private void runPolling(CompletableFuture<Void> ready, CompletableFuture<Void> completion) {
+        Throwable failure = null;
+        try {
+            bot = awaitPollingRequest(context.getMe());
+            ready.complete(null);
+            int failures = 0;
+            while (!Thread.currentThread().isInterrupted()) {
+                try {
+                    retrieveUpdates();
+                    failures = 0;
+                } catch (RuntimeException error) {
+                    if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
+                    int status = error instanceof TelegramApiException telegram ? telegram.getErrorCode()
+                            : error instanceof HttpError http ? http.getStatusCode() : 0;
+                    if (status == 400 || status == 401 || status == 403 || status == 409
+                            || error instanceof TelegramError
+                            || skipOldUpdates && (error instanceof IndeterminateRequestException
+                                    || error instanceof InvalidResponseException || error instanceof HttpError))
+                        throw error;
+                    int delay = 1 << Math.min(failures++, 4);
+                    if (error instanceof FloodError flood && flood.getParameters() != null
+                            && flood.getParameters().getRetryAfter() != null)
+                        delay = Math.max(delay, flood.getParameters().getRetryAfter());
+                    BotLog.warn("Polling request failed ({0}), retry in {1} seconds",
+                            error.getClass().getSimpleName(), delay);
+                    Thread.sleep(TimeUnit.SECONDS.toMillis(delay));
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable e) {
+            failure = e;
+        } finally {
+            synchronized (this) {
+                pollingThread = null;
+            }
+            if (failure == null) {
+                ready.cancel(false);
+                completion.complete(null);
+            } else {
+                ready.completeExceptionally(failure);
+                completion.completeExceptionally(failure);
+            }
+        }
+    }
+
+    /** Starts long polling after authorizing the bot. */
+    public void startPolling() {
+        var ready = new CompletableFuture<Void>();
+        Thread worker;
+        synchronized (this) {
+            if (closed) throw new IllegalStateException("Bot client is closed");
+            if (pollingThread != null) throw new IllegalStateException("Polling is already running");
+            var completion = new CompletableFuture<Void>();
+            pollingCompletion = completion;
+            worker = Thread.ofPlatform().name("telebof-polling").unstarted(() -> runPolling(ready, completion));
+            pollingThread = worker;
+            worker.start();
+        }
+        try {
+            ready.get();
+        } catch (InterruptedException e) {
+            worker.interrupt();
+            Thread.currentThread().interrupt();
+            throw new CancellationException("Interrupted while starting polling");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException failure) throw failure;
+            if (e.getCause() instanceof Error failure) throw failure;
+            throw new RuntimeException(e.getCause());
+        }
+    }
+
+    /** Completes when the current polling run stops or fails. */
+    public CompletableFuture<Void> pollingCompletion() {
+        return pollingCompletion.copy();
+    }
+
+    /** Stops polling and releases the bot's executors and connections. */
+    @Override
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        stop();
+        handlerSlots.release(executor.shutdownNow().size());
+        api.close();
     }
 }

@@ -4,7 +4,7 @@ import io.github.natanimn.telebof.requests.Api;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import java.util.Optional;
+import io.github.natanimn.telebof.LocalBotApi;
 import io.github.natanimn.telebof.enums.ParseMode;
 
 public class SendMessageTest {
@@ -13,11 +13,7 @@ public class SendMessageTest {
 
     @BeforeEach
     public void setUp() {
-        Optional<String> token = Optional.ofNullable(System.getenv("BOT_TOKEN"));
-        if (token.isEmpty()) {
-            throw new RuntimeException("BOT_TOKEN is undefined");
-        }
-        this.api = new Api(token.get(), false, null, null);
+        this.api = new Api(LocalBotApi.TOKEN, false, null, null);
     }
 
     @Test

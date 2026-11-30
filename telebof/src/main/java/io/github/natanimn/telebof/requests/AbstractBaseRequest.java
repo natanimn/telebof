@@ -7,6 +7,7 @@ import java.io.File;
 import java.lang.reflect.Type;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Request builder class for Telegram methods
@@ -53,14 +54,14 @@ abstract public class AbstractBaseRequest<T, R>{
         return responseType;
     }
 
-    final protected T add(String key, Object values) {
+    final protected synchronized T add(String key, Object values) {
         parameters.put(key, values);
         if (!hasMultipart)
             this.setHasMultipart(values instanceof File);
         return type;
     }
 
-    protected void setHasMultipart(boolean hasMultipart) {
+    protected synchronized void setHasMultipart(boolean hasMultipart) {
         this.hasMultipart = hasMultipart;
     }
 
@@ -102,4 +103,11 @@ abstract public class AbstractBaseRequest<T, R>{
         api.makeAsyncRequest(this, callback);
     }
 
+    /**
+     * Executes asynchronously. Cancelling the future cancels the HTTP call.
+     * The server may already have received the request when cancellation occurs.
+     */
+    public final CompletableFuture<R> submit() {
+        return api.submit(this);
+    }
 }
