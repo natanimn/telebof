@@ -13,6 +13,7 @@ import io.github.natanimn.telebof.log.BotLog;
 import io.github.natanimn.telebof.types.input.InputMedia;
 import okhttp3.Call;
 import okhttp3.Callback;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
@@ -28,6 +29,7 @@ import java.io.IOException;
 import java.net.Proxy;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -40,7 +42,8 @@ public class Api {
 
     protected int TIMEOUT = 120;
     private final String URL;
-    private final String FILE_URL;
+    private final HttpUrl fileBaseUrl;
+    private final boolean fileTestServer;
     private final OkHttpClient client;
     private final Gson gson = new Gson();
     private final String botToken;
@@ -59,12 +62,101 @@ public class Api {
                 .build();
 
         this.builder = new Request.Builder();
-        this.FILE_URL = "https://api.telegram.org/file/bot%s/%s";
+        FileEndpoint fileEndpoint = resolveFileEndpoint(localBotAPiUrl, useTestServer);
+        this.fileBaseUrl = fileEndpoint.baseUrl();
+        this.fileTestServer = fileEndpoint.testServer();
 
         if (localBotAPiUrl != null && !localBotAPiUrl.isEmpty())
             this.URL = localBotAPiUrl;
         else
             this.URL = "https://api.telegram.org/bot%s" + (useTestServer ? "/test/%s" : "/%s");
+    }
+
+    private record FileEndpoint(HttpUrl baseUrl, boolean testServer) {}
+
+    /**
+     * Resolves the base URL used to download files. The configured Bot API URL may be
+     * either a base URL or a legacy template containing {@code %s} placeholders.
+     * Template URLs are parsed without using {@link String#format(String, Object...)},
+     * because the configured URL may contain percent-encoded characters.
+     */
+    private static FileEndpoint resolveFileEndpoint(@Nullable String localBotApiUrl, boolean useTestServer) {
+        try {
+            if (localBotApiUrl == null || localBotApiUrl.isEmpty()) {
+                return new FileEndpoint(HttpUrl.get("https://api.telegram.org"), useTestServer);
+            }
+
+            String root = localBotApiUrl.replaceFirst("/+$", "");
+            int placeholder = root.indexOf("%s");
+            if (placeholder < 0) {
+                return new FileEndpoint(HttpUrl.get(root), useTestServer);
+            }
+
+            String marker = "__TELEBOF_PLACEHOLDER__";
+            HttpUrl parsed = HttpUrl.get(root.replace("%s", marker));
+            List<String> segments = parsed.pathSegments();
+            int baseSegmentCount = segments.size();
+            boolean testServer = false;
+
+            for (int i = 0; i < segments.size(); i++) {
+                if (segments.get(i).contains(marker)) {
+                    baseSegmentCount = i;
+                    testServer = i + 1 < segments.size() && segments.get(i + 1).equals("test");
+                    break;
+                }
+            }
+
+            HttpUrl.Builder base = new HttpUrl.Builder()
+                    .scheme(parsed.scheme())
+                    .encodedUsername(parsed.encodedUsername())
+                    .encodedPassword(parsed.encodedPassword())
+                    .host(parsed.host())
+                    .port(parsed.port());
+            for (int i = 0; i < baseSegmentCount; i++) {
+                base.addPathSegment(segments.get(i));
+            }
+
+            return new FileEndpoint(base.build(), testServer);
+        } catch (IllegalArgumentException e) {
+            throw new TelegramError("Invalid local Bot API URL: " + e.getMessage());
+        }
+    }
+
+    HttpUrl buildFileUrl(String filePath) {
+        if (botToken == null || botToken.isEmpty()) {
+            throw new TelegramError("Undefined botToken");
+        }
+
+        if (filePath == null || filePath.isEmpty()) {
+            throw new TelegramError("File path is undefined");
+        }
+
+        HttpUrl.Builder url = fileBaseUrl.newBuilder()
+                .addPathSegment("file")
+                .addPathSegment("bot" + botToken);
+        if (fileTestServer) {
+            url.addPathSegment("test");
+        }
+
+        boolean hasPath = false;
+        for (String segment : filePath.split("/", -1)) {
+            if (segment.isEmpty()) {
+                continue;
+            }
+
+            if (segment.equals(".") || segment.equals("..")) {
+                throw new TelegramError("Invalid file path");
+            }
+
+            url.addPathSegment(segment);
+            hasPath = true;
+        }
+
+        if (!hasPath) {
+            throw new TelegramError("Invalid file path");
+        }
+
+        return url.build();
     }
 
     private RequestBody prepareRequest(AbstractBaseRequest<?, ?> baseRequest) {
@@ -239,8 +331,9 @@ public class Api {
     }
 
     public byte[] downloadFile(String filePath) {
-        Request request = new Request.Builder().url(String.format(FILE_URL, botToken, filePath)).build();
-        BotLog.debug("Request: file={0}, url={1}", filePath, request.url());
+        HttpUrl url = buildFileUrl(filePath);
+        Request request = new Request.Builder().url(url).build();
+        BotLog.debug("Request: file={0}", filePath);
         try (Response response = client.newCall(request).execute()){
             if (response.code() != 200)
                 throw new IOException(String.format("Error %d! Unable to download file. %s", response.code(), response.body().string()));
@@ -249,7 +342,7 @@ public class Api {
         } catch (AssertionError e){
             throw new RuntimeException("Server send back empty response");
         } catch (UnknownHostException e){
-            throw new ConnectionError(String.format("Unable to send request to %s", request.url().url().getHost()));
+            throw new ConnectionError(String.format("Unable to send request to %s", url.host()));
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
